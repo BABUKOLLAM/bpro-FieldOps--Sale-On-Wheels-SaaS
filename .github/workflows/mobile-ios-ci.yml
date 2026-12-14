@@ -10,8 +10,10 @@ on:
 env:
   # PrinterSDK's arm64 slice is device-tagged (pre-dates Apple Silicon's
   # arm64-simulator platform tag) — see the Podfile post_install comment.
-  # Building the simulator target as x86_64 (via Rosetta) sidesteps it
-  # without dropping the pod.
+  # Building the simulator target as x86_64 sidesteps it without dropping
+  # the pod. The job runs on an Intel runner so that simulator is native:
+  # under Rosetta on Apple-silicon runners, iOS 18's "Save Password?" sheet
+  # ignored taps and blocked the E2E flow (2026-12-14).
   SIM_ARCH: x86_64
   SIM_DEVICE: "iPhone 16"
   APP_BUNDLE_ID: org.reactjs.native.example.VanSales
@@ -23,8 +25,10 @@ jobs:
   build:
     # macos-14 runners were retired (jobs were cancelled before starting with
     # "configuration 'macos-14-arm64-us-default' is not supported").
-    runs-on: macos-15
-    timeout-minutes: 45
+    # macos-15-intel: x86_64 to match SIM_ARCH (see above); supported by
+    # GitHub until Aug 2027. Intel runners are slower, hence the timeout.
+    runs-on: macos-15-intel
+    timeout-minutes: 75
 
     steps:
       - uses: actions/checkout@v4
@@ -146,13 +150,15 @@ jobs:
           brew install postgresql@15 redis
           brew services start postgresql@15
           brew services start redis
+          # /opt/homebrew on Apple silicon, /usr/local on Intel runners.
+          PGBIN="$(brew --prefix postgresql@15)/bin"
           for i in $(seq 1 30); do
-            /opt/homebrew/opt/postgresql@15/bin/pg_isready && break
+            "$PGBIN/pg_isready" && break
             sleep 2
           done
-          /opt/homebrew/opt/postgresql@15/bin/createuser -s vansales || true
-          /opt/homebrew/opt/postgresql@15/bin/psql -U vansales -d postgres -c "ALTER USER vansales PASSWORD 'vansales';"
-          /opt/homebrew/opt/postgresql@15/bin/createdb -U vansales vansales || true
+          "$PGBIN/createuser" -s vansales || true
+          "$PGBIN/psql" -U vansales -d postgres -c "ALTER USER vansales PASSWORD 'vansales';"
+          "$PGBIN/createdb" -U vansales vansales || true
 
       - name: Install backend dependencies
         working-directory: backend
