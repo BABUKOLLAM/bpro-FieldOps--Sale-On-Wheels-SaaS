@@ -35,7 +35,7 @@ docker compose exec backend python manage.py seed_demo_data
 - API schema/docs: http://localhost:8000/api/schema/swagger-ui/
 - Admin web: http://localhost:3000
 
-Demo login (after seeding): `tech@bpropms.com` / `Bpro#1234`
+Demo login (after seeding): ask a maintainer for the demo credentials (they are not published in this public README).
 
 ## Mobile app
 
