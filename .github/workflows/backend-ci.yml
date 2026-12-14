@@ -8,6 +8,12 @@ on:
 
 jobs:
   test:
+    # The repo default token is read-only; this job pushes and signs images
+    # on main and creates releases on tags, so grant just those scopes here.
+    permissions:
+      contents: write   # GitHub Release + SBOM assets (tagged refs)
+      packages: write   # push images to ghcr.io
+      id-token: write   # cosign keyless (OIDC) signing
     runs-on: ubuntu-latest
     services:
       postgres:
