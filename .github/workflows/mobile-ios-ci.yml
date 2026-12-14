@@ -26,9 +26,9 @@ jobs:
     # macos-14 runners were retired (jobs were cancelled before starting with
     # "configuration 'macos-14-arm64-us-default' is not supported").
     # macos-15-intel: x86_64 to match SIM_ARCH (see above); supported by
-    # GitHub until Aug 2027. Intel runners are slower, hence the timeout.
+    # GitHub until Aug 2027. Intel runners are slower (the app build alone took ~30 min), hence the timeout.
     runs-on: macos-15-intel
-    timeout-minutes: 75
+    timeout-minutes: 100
 
     steps:
       - uses: actions/checkout@v4
@@ -145,20 +145,30 @@ jobs:
           cache: "pip"
           cache-dependency-path: backend/requirements/dev.txt
 
-      - name: Start Postgres + Redis (Homebrew)
+      # Homebrew no longer ships Intel-macOS bottles, so `brew install
+      # postgresql@15 redis` compiled 22 formulae from source (LLVM and Rust
+      # among them) and ran the job out of time on 2026-12-14. Use prebuilt
+      # x86_64 PostgreSQL binaries instead, and the backend's e2e settings,
+      # which need no Redis (in-process cache, eager Celery).
+      - name: Start PostgreSQL (prebuilt x86_64 binaries)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          brew install postgresql@15 redis
-          brew services start postgresql@15
-          brew services start redis
-          # /opt/homebrew on Apple silicon, /usr/local on Intel runners.
-          PGBIN="$(brew --prefix postgresql@15)/bin"
-          for i in $(seq 1 30); do
-            "$PGBIN/pg_isready" && break
-            sleep 2
-          done
-          "$PGBIN/createuser" -s vansales || true
-          "$PGBIN/psql" -U vansales -d postgres -c "ALTER USER vansales PASSWORD 'vansales';"
-          "$PGBIN/createdb" -U vansales vansales || true
+          set -euo pipefail
+          url=$(gh api 'repos/theseus-rs/postgresql-binaries/releases?per_page=100' \
+            --jq '[.[].assets[] | select(.name | test("^postgresql-15\\.[0-9.]+-x86_64-apple-darwin\\.tar\\.gz$")) | .browser_download_url][0] // empty')
+          if [ -z "$url" ]; then
+            gh api 'repos/theseus-rs/postgresql-binaries/releases?per_page=3' --jq '.[].assets[].name' | head -40
+            echo "::error::No prebuilt PostgreSQL 15 x86_64-apple-darwin asset found"; exit 1
+          fi
+          echo "Using $url"
+          mkdir -p "$RUNNER_TEMP/pg"
+          curl -fsSL "$url" | tar -xz -C "$RUNNER_TEMP/pg"
+          PGBIN=$(dirname "$(find "$RUNNER_TEMP/pg" -type f -name initdb | head -1)")
+          "$PGBIN/initdb" -D "$RUNNER_TEMP/pgdata" -U postgres --auth=trust > /dev/null
+          "$PGBIN/pg_ctl" -D "$RUNNER_TEMP/pgdata" -l "$RUNNER_TEMP/postgres.log" -o "-p 5432 -k /tmp" -w start
+          "$PGBIN/psql" -h localhost -U postgres -d postgres -c "CREATE USER vansales WITH SUPERUSER PASSWORD 'vansales';"
+          "$PGBIN/createdb" -h localhost -U postgres -O vansales vansales
 
       - name: Install backend dependencies
         working-directory: backend
@@ -167,8 +177,9 @@ jobs:
       - name: Migrate + seed demo data
         working-directory: backend
         env:
-          DJANGO_SETTINGS_MODULE: config.settings.dev
+          DJANGO_SETTINGS_MODULE: config.settings.e2e
           POSTGRES_HOST: localhost
+          POSTGRES_DB: vansales
         run: |
           python manage.py migrate
           python manage.py seed_demo_data
@@ -176,8 +187,9 @@ jobs:
       - name: Start Django server
         working-directory: backend
         env:
-          DJANGO_SETTINGS_MODULE: config.settings.dev
+          DJANGO_SETTINGS_MODULE: config.settings.e2e
           POSTGRES_HOST: localhost
+          POSTGRES_DB: vansales
         run: |
           nohup python manage.py runserver 0.0.0.0:8000 > /tmp/django.log 2>&1 &
           for i in $(seq 1 30); do
