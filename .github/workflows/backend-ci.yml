@@ -142,12 +142,12 @@ jobs:
       - name: Trivy scan backend image
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --exit-code 1 --severity HIGH ghcr.io/${{ env.REPO_LC }}/vansales-backend:${{ github.sha }}
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --exit-code 1 --ignore-unfixed --severity HIGH,CRITICAL ghcr.io/${{ env.REPO_LC }}/vansales-backend:${{ github.sha }}
 
       - name: Trivy scan admin-web image
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --exit-code 1 --severity HIGH ghcr.io/${{ env.REPO_LC }}/vansales-admin-web:${{ github.sha }}
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --exit-code 1 --ignore-unfixed --severity HIGH,CRITICAL ghcr.io/${{ env.REPO_LC }}/vansales-admin-web:${{ github.sha }}
 
       - name: Generate SBOM for backend image
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
