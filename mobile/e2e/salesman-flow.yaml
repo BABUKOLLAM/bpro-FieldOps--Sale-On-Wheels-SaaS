@@ -88,6 +88,15 @@ appId: org.reactjs.native.example.VanSales
 # (the failure read "Element not found: Start Trip" with the button in
 # plain view behind it). Dismiss it wherever it turns up; see the second
 # check right before the trip form's Start Trip tap.
+# Wait for it explicitly first: on 2026-12-14 (macos-15-intel) it showed
+# up ~25s after Sign In in one run, after an immediate optional tap had
+# already given up, and then hid "Sync Now". In the green run that tap
+# dismissed it fine. (On Apple-silicon runners the simulator runs under
+# Rosetta and the sheet ignored the tap entirely, hence the Intel runner.)
+- extendedWaitUntil:
+    visible: "Save Password?"
+    timeout: 30000
+    optional: true
 - tapOn:
     text: "Not Now"
     optional: true
