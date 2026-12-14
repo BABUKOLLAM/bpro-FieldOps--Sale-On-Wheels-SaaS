@@ -10,10 +10,12 @@ on:
 env:
   # PrinterSDK's arm64 slice is device-tagged (pre-dates Apple Silicon's
   # arm64-simulator platform tag) — see the Podfile post_install comment.
-  # Building the simulator target as x86_64 (via Rosetta) sidesteps it
-  # without dropping the pod.
+  # Building the simulator target as x86_64 sidesteps it without dropping
+  # the pod. The job runs on an Intel runner so that simulator is native:
+  # under Rosetta on Apple-silicon runners, iOS 18's "Save Password?" sheet
+  # ignored taps and blocked the E2E flow (2026-12-14).
   SIM_ARCH: x86_64
-  SIM_DEVICE: "iPhone 15"
+  SIM_DEVICE: "iPhone 16"
   APP_BUNDLE_ID: org.reactjs.native.example.VanSales
   # Same value backend-ci.yml uses for its Postgres-backed test run —
   # a fixed dev-only key, not a real secret.
@@ -21,14 +23,28 @@ env:
 
 jobs:
   build:
-    runs-on: macos-14
-    timeout-minutes: 45
+    # macos-14 runners were retired (jobs were cancelled before starting with
+    # "configuration 'macos-14-arm64-us-default' is not supported").
+    # macos-15-intel: x86_64 to match SIM_ARCH (see above); supported by
+    # GitHub until Aug 2027. Intel runners are slower (the app build alone took ~30 min), hence the timeout.
+    runs-on: macos-15-intel
+    timeout-minutes: 100
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Xcode version in use
-        run: xcodebuild -version
+      # Xcode 16.4 matches the image's iOS 18.5/18.6 simulator runtimes
+      # (16.0-16.2 have no simulator runtime on macos-15). React Native 0.74
+      # needs the fmt C++17 setting in the Podfile to build with Xcode 16.3+.
+      - name: Select Xcode 16.4
+        run: |
+          ls -d /Applications/Xcode_*.app || true
+          for v in 16.4 16.3; do
+            if [ -d "/Applications/Xcode_$v.app" ]; then
+              sudo xcode-select -s "/Applications/Xcode_$v.app"; echo "Using Xcode $v"; break
+            fi
+          done
+          xcodebuild -version
 
       - uses: actions/setup-node@v4
         with:
@@ -53,6 +69,12 @@ jobs:
       # app itself — see PinLock.tsx). Ad-hoc signing needs no Apple
       # Developer certificate or provisioning profile, just a local
       # self-signed identity Xcode generates on the fly.
+      # Generic simulator destination: the build only needs the SDK, not a
+      # device. Naming one (iPhone 16) made xcodebuild query CoreSimulator,
+      # which on a fresh Intel runner was still starting and reported no
+      # devices ("Unable to find a device matching ...", exit 70), even though
+      # simctl listed iPhone 16 moments later. The Boot Simulator step below
+      # creates its own device.
       - name: Build for iOS Simulator (ad-hoc signed, no provisioning profile)
         working-directory: mobile/ios
         run: |
@@ -61,7 +83,7 @@ jobs:
             -scheme VanSales \
             -configuration Debug \
             -sdk iphonesimulator \
-            -destination "platform=iOS Simulator,name=${SIM_DEVICE}" \
+            -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
@@ -129,18 +151,30 @@ jobs:
           cache: "pip"
           cache-dependency-path: backend/requirements/dev.txt
 
-      - name: Start Postgres + Redis (Homebrew)
+      # Homebrew no longer ships Intel-macOS bottles, so `brew install
+      # postgresql@15 redis` compiled 22 formulae from source (LLVM and Rust
+      # among them) and ran the job out of time on 2026-12-14. Use prebuilt
+      # x86_64 PostgreSQL binaries instead, and the backend's e2e settings,
+      # which need no Redis (in-process cache, eager Celery).
+      - name: Start PostgreSQL (prebuilt x86_64 binaries)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          brew install postgresql@15 redis
-          brew services start postgresql@15
-          brew services start redis
-          for i in $(seq 1 30); do
-            /opt/homebrew/opt/postgresql@15/bin/pg_isready && break
-            sleep 2
-          done
-          /opt/homebrew/opt/postgresql@15/bin/createuser -s vansales || true
-          /opt/homebrew/opt/postgresql@15/bin/psql -U vansales -d postgres -c "ALTER USER vansales PASSWORD 'vansales';"
-          /opt/homebrew/opt/postgresql@15/bin/createdb -U vansales vansales || true
+          set -euo pipefail
+          url=$(gh api 'repos/theseus-rs/postgresql-binaries/releases?per_page=100' \
+            --jq '[.[].assets[] | select(.name | test("^postgresql-15\\.[0-9.]+-x86_64-apple-darwin\\.tar\\.gz$")) | .browser_download_url][0] // empty')
+          if [ -z "$url" ]; then
+            gh api 'repos/theseus-rs/postgresql-binaries/releases?per_page=3' --jq '.[].assets[].name' | head -40
+            echo "::error::No prebuilt PostgreSQL 15 x86_64-apple-darwin asset found"; exit 1
+          fi
+          echo "Using $url"
+          mkdir -p "$RUNNER_TEMP/pg"
+          curl -fsSL "$url" | tar -xz -C "$RUNNER_TEMP/pg"
+          PGBIN=$(dirname "$(find "$RUNNER_TEMP/pg" -type f -name initdb | head -1)")
+          "$PGBIN/initdb" -D "$RUNNER_TEMP/pgdata" -U postgres --auth=trust > /dev/null
+          "$PGBIN/pg_ctl" -D "$RUNNER_TEMP/pgdata" -l "$RUNNER_TEMP/postgres.log" -o "-p 5432 -k /tmp" -w start
+          "$PGBIN/psql" -h localhost -U postgres -d postgres -c "CREATE USER vansales WITH SUPERUSER PASSWORD 'vansales';"
+          "$PGBIN/createdb" -h localhost -U postgres -O vansales vansales
 
       - name: Install backend dependencies
         working-directory: backend
@@ -149,8 +183,9 @@ jobs:
       - name: Migrate + seed demo data
         working-directory: backend
         env:
-          DJANGO_SETTINGS_MODULE: config.settings.dev
+          DJANGO_SETTINGS_MODULE: config.settings.e2e
           POSTGRES_HOST: localhost
+          POSTGRES_DB: vansales
         run: |
           python manage.py migrate
           python manage.py seed_demo_data
@@ -158,8 +193,9 @@ jobs:
       - name: Start Django server
         working-directory: backend
         env:
-          DJANGO_SETTINGS_MODULE: config.settings.dev
+          DJANGO_SETTINGS_MODULE: config.settings.e2e
           POSTGRES_HOST: localhost
+          POSTGRES_DB: vansales
         run: |
           nohup python manage.py runserver 0.0.0.0:8000 > /tmp/django.log 2>&1 &
           for i in $(seq 1 30); do

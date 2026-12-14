@@ -80,6 +80,26 @@ appId: org.reactjs.native.example.VanSales
 - tapOn:
     text: "Continue"
     optional: true
+# iOS 18 (macos-15 runners) also offers to store the just-typed login in
+# the Passwords app. That "Save Password?" sheet is another system
+# overlay with racy timing: on the first iOS 18 run (2026-12-14) it only
+# appeared after the odometer was typed on the trip form, and while it
+# was up the app's own elements were missing from the accessibility tree
+# (the failure read "Element not found: Start Trip" with the button in
+# plain view behind it). Dismiss it wherever it turns up; see the second
+# check right before the trip form's Start Trip tap.
+# Wait for it explicitly first: on 2026-12-14 (macos-15-intel) it showed
+# up ~25s after Sign In in one run, after an immediate optional tap had
+# already given up, and then hid "Sync Now". In the green run that tap
+# dismissed it fine. (On Apple-silicon runners the simulator runs under
+# Rosetta and the sheet ignored the tap entirely, hence the Intel runner.)
+- extendedWaitUntil:
+    visible: "Save Password?"
+    timeout: 30000
+    optional: true
+- tapOn:
+    text: "Not Now"
+    optional: true
 
 # The login POST's round trip is the one step here whose duration CI
 # doesn't control — on a cold runner the first-ever request to the dev
@@ -132,6 +152,9 @@ appId: org.reactjs.native.example.VanSales
 - takeScreenshot: 05-start-trip-form
 - tapOn: "Starting odometer reading"
 - inputText: "10500"
+- tapOn:
+    text: "Not Now"
+    optional: true
 - tapOn: "Start Trip"
 - takeScreenshot: 06-trip-in-progress
 
