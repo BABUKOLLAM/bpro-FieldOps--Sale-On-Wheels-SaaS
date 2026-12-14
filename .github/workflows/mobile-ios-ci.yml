@@ -21,14 +21,25 @@ env:
 
 jobs:
   build:
-    runs-on: macos-14
+    # macos-14 runners were retired (jobs were cancelled before starting with
+    # "configuration 'macos-14-arm64-us-default' is not supported").
+    runs-on: macos-15
     timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Xcode version in use
-        run: xcodebuild -version
+      # React Native 0.74 doesn't build with Xcode 16.3+ (bundled fmt hits a
+      # consteval error), so pin the newest Xcode 16.0-16.2 the image has.
+      - name: Select an Xcode that React Native 0.74 supports
+        run: |
+          ls -d /Applications/Xcode_*.app || true
+          for v in 16.2 16.1 16.0; do
+            if [ -d "/Applications/Xcode_$v.app" ]; then
+              sudo xcode-select -s "/Applications/Xcode_$v.app"; echo "Using Xcode $v"; break
+            fi
+          done
+          xcodebuild -version
 
       - uses: actions/setup-node@v4
         with:
