@@ -69,6 +69,12 @@ jobs:
       # app itself — see PinLock.tsx). Ad-hoc signing needs no Apple
       # Developer certificate or provisioning profile, just a local
       # self-signed identity Xcode generates on the fly.
+      # Generic simulator destination: the build only needs the SDK, not a
+      # device. Naming one (iPhone 16) made xcodebuild query CoreSimulator,
+      # which on a fresh Intel runner was still starting and reported no
+      # devices ("Unable to find a device matching ...", exit 70), even though
+      # simctl listed iPhone 16 moments later. The Boot Simulator step below
+      # creates its own device.
       - name: Build for iOS Simulator (ad-hoc signed, no provisioning profile)
         working-directory: mobile/ios
         run: |
@@ -77,7 +83,7 @@ jobs:
             -scheme VanSales \
             -configuration Debug \
             -sdk iphonesimulator \
-            -destination "platform=iOS Simulator,name=${SIM_DEVICE}" \
+            -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build \
             CODE_SIGN_IDENTITY="-" \
             CODE_SIGNING_REQUIRED=NO \
