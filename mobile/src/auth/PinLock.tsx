@@ -7,7 +7,7 @@ import React, {
   useState,
 } from 'react';
 import * as Keychain from 'react-native-keychain';
-import { safeKeychainCall, withTimeout } from './keychainSafe';
+import { safeKeychainCall } from './keychainSafe';
 
 /**
  * Device-level PIN lock — independent of, and layered on top of, server
@@ -25,15 +25,6 @@ const PIN_KEYCHAIN_SERVICE = 'vansales.devicepin';
 const PIN_PROTECTION_META_SERVICE = 'vansales.devicepin.meta';
 const PROTECTED = 'protected';
 const UNPROTECTED = 'unprotected';
-// The access-controlled write normally settles in well under a second
-// (~35 ms on a simulator, a fast rejection where no passcode is set). It
-// goes through LocalAuthentication, though, and on an iOS 18 simulator
-// coreauthd once never answered, leaving PIN setup stuck on "Confirm your
-// PIN". Past this limit the write is treated like any other failure and
-// setPin falls back to plain storage. If the stalled call resumes later,
-// its insert fails as a duplicate of the fallback entry rather than
-// replacing it.
-export const PROTECTED_WRITE_TIMEOUT_MS = 10_000;
 
 type PinContextValue = {
   isLoading: boolean;
@@ -64,17 +55,6 @@ export function PinProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
     setInitError(false);
 
-    // The biometry probe only decides whether the biometric button is
-    // offered, so the PIN screen doesn't wait for it: it goes through
-    // LocalAuthentication, and on a cold iOS 18 simulator coreauthd took
-    // ~100 s to start, leaving the app on its loading spinner (iOS CI run
-    // 49570209858). biometryType fills in whenever it answers; a failure
-    // counts as "no biometry" and never skips the PIN read below.
-    Keychain.getSupportedBiometryType().then(
-      (type) => setBiometryType(type),
-      () => setBiometryType(null)
-    );
-
     try {
       const existing = await Keychain.getGenericPassword({
         service: PIN_KEYCHAIN_SERVICE,
@@ -98,6 +78,20 @@ export function PinProvider({ children }: { children: React.ReactNode }) {
     setPinProtected(meta !== false && meta.password === PROTECTED);
 
     setIsLoading(false);
+
+    // The biometry probe only decides whether the biometric button is
+    // offered, so the PIN screen doesn't wait for it, and it is asked
+    // last. It goes through LocalAuthentication, whose daemon (coreauthd)
+    // starts on demand and on a cold iOS 18 simulator took up to ~100 s
+    // (iOS CI runs 49570209858, 49581976329). react-native-keychain runs
+    // its calls one at a time, so a probe asked earlier also held up the
+    // PIN reads queued behind it, leaving the app on its loading spinner.
+    // biometryType fills in whenever it answers; a failure counts as "no
+    // biometry".
+    Keychain.getSupportedBiometryType().then(
+      (type) => setBiometryType(type),
+      () => setBiometryType(null)
+    );
   }, []);
 
   useEffect(() => {
@@ -111,20 +105,14 @@ export function PinProvider({ children }: { children: React.ReactNode }) {
   const setPin = useCallback(async (pin: string) => {
     let protectedWrite = true;
     try {
-      await withTimeout(
-        Keychain.setGenericPassword('device-pin', pin, {
-          service: PIN_KEYCHAIN_SERVICE,
-          accessControl:
-            Keychain.ACCESS_CONTROL.BIOMETRY_ANY_OR_DEVICE_PASSCODE,
-        }),
-        PROTECTED_WRITE_TIMEOUT_MS,
-        'Protected Keychain write'
-      );
+      await Keychain.setGenericPassword('device-pin', pin, {
+        service: PIN_KEYCHAIN_SERVICE,
+        accessControl: Keychain.ACCESS_CONTROL.BIOMETRY_ANY_OR_DEVICE_PASSCODE,
+      });
     } catch (err) {
       // The access-control write requires a device passcode or enrolled
       // biometry to be configured — neither is guaranteed (e.g. a fresh
       // simulator, or a real device the owner never set a passcode on).
-      // It can also time out (see PROTECTED_WRITE_TIMEOUT_MS).
       // Fall back to plain storage; the app's own PIN gate still protects
       // access either way. Logged rather than swallowed since this
       // permanently weakens Keychain-level protection for this device.

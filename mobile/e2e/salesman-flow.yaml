@@ -43,9 +43,14 @@ appId: org.reactjs.native.example.VanSales
 # already there. 15000ms missed by ~1s on a slower-than-usual runner on
 # 2026-08-12 (16.07s actual) — same "real completion time, just needed
 # headroom" pattern as the sync wait later in this file, not a hang.
+# On macos-15-intel (iOS 18.5 simulator) that write's access-control check
+# waits on coreauthd, which starts on demand and took 50 s (run
+# 49581976329) to ~100 s (run 49570209858) to answer; the write then
+# completed normally. react-native-keychain runs its calls one at a time,
+# so nothing in the app can skip that wait. Hence 150 s.
 - extendedWaitUntil:
     visible: "Password"
-    timeout: 30000
+    timeout: 150000
 - takeScreenshot: 03-login-screen
 # Username is pre-filled with the demo agent (agent@demo.local) —
 # only the password needs entering. Tapping by placeholder *text* only

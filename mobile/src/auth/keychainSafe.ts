@@ -17,34 +17,3 @@ export async function safeKeychainCall<T>(
       : fallback;
   }
 }
-
-/**
- * Rejects if `promise` hasn't settled within `ms`. For Keychain calls that
- * go through LocalAuthentication, which can stall without ever answering:
- * on an iOS 18 simulator an access-controlled write sat waiting on
- * coreauthd's canEvaluatePolicy indefinitely, so the awaiting code hung.
- * A late result or rejection after the timeout is ignored (the rejection
- * is handled here, so it never surfaces as an unhandled rejection).
- */
-export function withTimeout<T>(
-  promise: Promise<T>,
-  ms: number,
-  label: string
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`${label} timed out after ${ms} ms`)),
-      ms
-    );
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      }
-    );
-  });
-}
