@@ -7,7 +7,7 @@ import React, {
   useState,
 } from 'react';
 import * as Keychain from 'react-native-keychain';
-import { safeKeychainCall } from './keychainSafe';
+import { safeKeychainCall, withTimeout } from './keychainSafe';
 
 /**
  * Device-level PIN lock — independent of, and layered on top of, server
@@ -25,6 +25,15 @@ const PIN_KEYCHAIN_SERVICE = 'vansales.devicepin';
 const PIN_PROTECTION_META_SERVICE = 'vansales.devicepin.meta';
 const PROTECTED = 'protected';
 const UNPROTECTED = 'unprotected';
+// The access-controlled write normally settles in well under a second
+// (~35 ms on a simulator, a fast rejection where no passcode is set). It
+// goes through LocalAuthentication, though, and on an iOS 18 simulator
+// coreauthd once never answered, leaving PIN setup stuck on "Confirm your
+// PIN". Past this limit the write is treated like any other failure and
+// setPin falls back to plain storage. If the stalled call resumes later,
+// its insert fails as a duplicate of the fallback entry rather than
+// replacing it.
+export const PROTECTED_WRITE_TIMEOUT_MS = 10_000;
 
 type PinContextValue = {
   isLoading: boolean;
@@ -101,14 +110,20 @@ export function PinProvider({ children }: { children: React.ReactNode }) {
   const setPin = useCallback(async (pin: string) => {
     let protectedWrite = true;
     try {
-      await Keychain.setGenericPassword('device-pin', pin, {
-        service: PIN_KEYCHAIN_SERVICE,
-        accessControl: Keychain.ACCESS_CONTROL.BIOMETRY_ANY_OR_DEVICE_PASSCODE,
-      });
+      await withTimeout(
+        Keychain.setGenericPassword('device-pin', pin, {
+          service: PIN_KEYCHAIN_SERVICE,
+          accessControl:
+            Keychain.ACCESS_CONTROL.BIOMETRY_ANY_OR_DEVICE_PASSCODE,
+        }),
+        PROTECTED_WRITE_TIMEOUT_MS,
+        'Protected Keychain write'
+      );
     } catch (err) {
       // The access-control write requires a device passcode or enrolled
       // biometry to be configured — neither is guaranteed (e.g. a fresh
       // simulator, or a real device the owner never set a passcode on).
+      // It can also time out (see PROTECTED_WRITE_TIMEOUT_MS).
       // Fall back to plain storage; the app's own PIN gate still protects
       // access either way. Logged rather than swallowed since this
       // permanently weakens Keychain-level protection for this device.
