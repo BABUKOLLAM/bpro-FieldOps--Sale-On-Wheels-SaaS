@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { usePinLock } from '../../auth/PinLock';
 import { useTranslation } from '../../i18n/LanguageContext';
@@ -27,19 +27,51 @@ export default function PinGateScreen() {
     unlockWithBiometrics,
     biometryType,
   } = usePinLock();
-  const [entry, setEntry] = useState('');
-  const [confirmStage, setConfirmStage] = useState(false);
-  const [firstEntry, setFirstEntry] = useState('');
+  const [entry, setEntryState] = useState('');
+  const [confirmStage, setConfirmStageState] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Taps can land faster than the screen re-renders (slow phones, quick
+  // fingers, UI automation), so the handlers read the live values from
+  // refs, not from the render they were created in. Building the next
+  // entry from a stale `entry` lost digits: two taps before a re-render
+  // both appended to the same old value (iOS CI run 49558851032 was left
+  // on "Confirm your PIN" with 2 of 4 dots after four taps).
+  const entryRef = useRef('');
+  const confirmStageRef = useRef(false);
+  const firstEntryRef = useRef('');
+
+  function setEntry(value: string) {
+    entryRef.current = value;
+    setEntryState(value);
+  }
+
+  function setConfirmStage(value: boolean) {
+    confirmStageRef.current = value;
+    setConfirmStageState(value);
+  }
 
   function resetPinSetup() {
     setConfirmStage(false);
-    setFirstEntry('');
+    firstEntryRef.current = '';
     setEntry('');
   }
 
+  function handleBackspace() {
+    // A full entry is being checked or saved; leave it alone until the
+    // result clears it.
+    if (entryRef.current.length >= PIN_LENGTH) {
+      return;
+    }
+    setEntry(entryRef.current.slice(0, -1));
+  }
+
   async function handleDigit(digit: string) {
-    const next = (entry + digit).slice(0, PIN_LENGTH);
+    // Same while a full entry is in flight: ignore extra taps instead of
+    // submitting the same four digits again.
+    if (entryRef.current.length >= PIN_LENGTH) {
+      return;
+    }
+    const next = entryRef.current + digit;
     setEntry(next);
     if (next.length !== PIN_LENGTH) {
       return;
@@ -47,11 +79,11 @@ export default function PinGateScreen() {
 
     try {
       if (!hasPinSet) {
-        if (!confirmStage) {
-          setFirstEntry(next);
+        if (!confirmStageRef.current) {
+          firstEntryRef.current = next;
           setConfirmStage(true);
           setEntry('');
-        } else if (next === firstEntry) {
+        } else if (next === firstEntryRef.current) {
           await setPin(next);
         } else {
           setError(t.pinGate.pinMismatch);
@@ -117,9 +149,7 @@ export default function PinGateScreen() {
                 key === BACKSPACE ? t.pinGate.deleteDigit : undefined
               }
               onPress={() =>
-                key === BACKSPACE
-                  ? setEntry(entry.slice(0, -1))
-                  : key && handleDigit(key)
+                key === BACKSPACE ? handleBackspace() : key && handleDigit(key)
               }
             >
               {key === BACKSPACE ? (

@@ -55,18 +55,12 @@ export function PinProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
     setInitError(false);
 
-    // Independent reads — neither depends on the other's result — run
-    // concurrently via allSettled so one rejecting doesn't skip the other
-    // (previously nested try/catches meant an outer failure silently
-    // skipped the biometry probe for the rest of the app session).
-    const [existingResult, biometryResult] = await Promise.allSettled([
-      Keychain.getGenericPassword({ service: PIN_KEYCHAIN_SERVICE }),
-      Keychain.getSupportedBiometryType(),
-    ]);
-
-    if (existingResult.status === 'fulfilled') {
-      setHasPinSet(Boolean(existingResult.value));
-    } else {
+    try {
+      const existing = await Keychain.getGenericPassword({
+        service: PIN_KEYCHAIN_SERVICE,
+      });
+      setHasPinSet(Boolean(existing));
+    } catch {
       // A rejection here is NOT the same as "no PIN was ever set" — e.g.
       // iOS rejects reads of passcode/biometry-gated Keychain items before
       // first unlock. Treating it as "no PIN" would silently route the
@@ -76,10 +70,6 @@ export function PinProvider({ children }: { children: React.ReactNode }) {
       setInitError(true);
     }
 
-    setBiometryType(
-      biometryResult.status === 'fulfilled' ? biometryResult.value : null
-    );
-
     const meta = await safeKeychainCall(
       () =>
         Keychain.getGenericPassword({ service: PIN_PROTECTION_META_SERVICE }),
@@ -88,6 +78,20 @@ export function PinProvider({ children }: { children: React.ReactNode }) {
     setPinProtected(meta !== false && meta.password === PROTECTED);
 
     setIsLoading(false);
+
+    // The biometry probe only decides whether the biometric button is
+    // offered, so the PIN screen doesn't wait for it, and it is asked
+    // last. It goes through LocalAuthentication, whose daemon (coreauthd)
+    // starts on demand and on a cold iOS 18 simulator took up to ~100 s
+    // (iOS CI runs 49570209858, 49581976329). react-native-keychain runs
+    // its calls one at a time, so a probe asked earlier also held up the
+    // PIN reads queued behind it, leaving the app on its loading spinner.
+    // biometryType fills in whenever it answers; a failure counts as "no
+    // biometry".
+    Keychain.getSupportedBiometryType().then(
+      (type) => setBiometryType(type),
+      () => setBiometryType(null)
+    );
   }, []);
 
   useEffect(() => {
