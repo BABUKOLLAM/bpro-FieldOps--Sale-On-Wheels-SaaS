@@ -20,9 +20,13 @@ appId: org.reactjs.native.example.VanSales
 # still loading (the x86_64-via-Rosetta simulator build this pod
 # constraint requires adds real overhead here). Giving it real headroom
 # since it's a one-time cold-start cost, not a per-step cost.
+# On macos-15-intel (iOS 18.5 simulator) the system daemons behind the
+# first Keychain read also start on demand: in run 49601354990 securityd
+# took 44 s to answer it, and the PIN screen was ~1 s past the old 90 s.
+# Hence 180 s.
 - extendedWaitUntil:
     visible: "Set a device PIN"
-    timeout: 90000
+    timeout: 180000
 - takeScreenshot: 01-first-run-pin-setup
 
 # First run: no device PIN set yet — this is the actual first screen,

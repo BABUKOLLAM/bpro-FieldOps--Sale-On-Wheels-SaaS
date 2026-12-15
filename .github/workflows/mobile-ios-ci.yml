@@ -210,6 +210,11 @@ jobs:
 
       - name: Run salesman E2E flow
         working-directory: mobile
+        env:
+          # Maestro's XCTest driver didn't come up within the default time
+          # on the Intel simulator once (run 49581960188: "iOS driver not
+          # ready in time"); Maestro points to this variable (ms).
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: "240000"
         run: |
           mkdir -p artifacts/maestro
           "$HOME/.maestro/bin/maestro" test e2e/salesman-flow.yaml \
