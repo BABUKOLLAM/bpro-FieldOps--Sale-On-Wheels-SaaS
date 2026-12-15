@@ -57,6 +57,66 @@ describe('withTimeout', () => {
   });
 });
 
+describe('PinProvider start-up', () => {
+  let ctx: ReturnType<typeof usePinLock> | undefined;
+  function Probe() {
+    ctx = usePinLock();
+    return null;
+  }
+
+  beforeEach(() => {
+    ctx = undefined;
+    jest.clearAllMocks();
+  });
+
+  it("doesn't wait for a slow biometry probe before showing the PIN screen", async () => {
+    // Cold iOS 18 simulator: LocalAuthentication took ~100 s to answer.
+    let answerBiometry!: (type: string | null) => void;
+    getSupportedBiometryType.mockReturnValue(
+      new Promise((resolve) => {
+        answerBiometry = resolve;
+      })
+    );
+    getGenericPassword.mockImplementation(({ service }) =>
+      Promise.resolve(
+        service === 'vansales.devicepin'
+          ? { username: 'device-pin', password: '1234' }
+          : { username: 'meta', password: 'protected' }
+      )
+    );
+    await act(async () => {
+      renderer.create(
+        <PinProvider>
+          <Probe />
+        </PinProvider>
+      );
+    });
+    expect(ctx!.isLoading).toBe(false);
+    expect(ctx!.hasPinSet).toBe(true);
+    expect(ctx!.pinProtected).toBe(true);
+    expect(ctx!.biometryType).toBeNull();
+
+    // The biometric option shows up once the probe finally answers.
+    await act(async () => answerBiometry('FaceID'));
+    expect(ctx!.biometryType).toBe('FaceID');
+  });
+
+  it('treats a failed biometry probe as "no biometry"', async () => {
+    getSupportedBiometryType.mockRejectedValue(new Error('LA unavailable'));
+    getGenericPassword.mockResolvedValue(false);
+    await act(async () => {
+      renderer.create(
+        <PinProvider>
+          <Probe />
+        </PinProvider>
+      );
+    });
+    expect(ctx!.isLoading).toBe(false);
+    expect(ctx!.hasPinSet).toBe(false);
+    expect(ctx!.biometryType).toBeNull();
+  });
+});
+
 describe('PinProvider.setPin', () => {
   let ctx: ReturnType<typeof usePinLock> | undefined;
   function Probe() {

@@ -64,18 +64,23 @@ export function PinProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(true);
     setInitError(false);
 
-    // Independent reads — neither depends on the other's result — run
-    // concurrently via allSettled so one rejecting doesn't skip the other
-    // (previously nested try/catches meant an outer failure silently
-    // skipped the biometry probe for the rest of the app session).
-    const [existingResult, biometryResult] = await Promise.allSettled([
-      Keychain.getGenericPassword({ service: PIN_KEYCHAIN_SERVICE }),
-      Keychain.getSupportedBiometryType(),
-    ]);
+    // The biometry probe only decides whether the biometric button is
+    // offered, so the PIN screen doesn't wait for it: it goes through
+    // LocalAuthentication, and on a cold iOS 18 simulator coreauthd took
+    // ~100 s to start, leaving the app on its loading spinner (iOS CI run
+    // 49570209858). biometryType fills in whenever it answers; a failure
+    // counts as "no biometry" and never skips the PIN read below.
+    Keychain.getSupportedBiometryType().then(
+      (type) => setBiometryType(type),
+      () => setBiometryType(null)
+    );
 
-    if (existingResult.status === 'fulfilled') {
-      setHasPinSet(Boolean(existingResult.value));
-    } else {
+    try {
+      const existing = await Keychain.getGenericPassword({
+        service: PIN_KEYCHAIN_SERVICE,
+      });
+      setHasPinSet(Boolean(existing));
+    } catch {
       // A rejection here is NOT the same as "no PIN was ever set" — e.g.
       // iOS rejects reads of passcode/biometry-gated Keychain items before
       // first unlock. Treating it as "no PIN" would silently route the
@@ -84,10 +89,6 @@ export function PinProvider({ children }: { children: React.ReactNode }) {
       // and let the caller retry rather than guessing.
       setInitError(true);
     }
-
-    setBiometryType(
-      biometryResult.status === 'fulfilled' ? biometryResult.value : null
-    );
 
     const meta = await safeKeychainCall(
       () =>
