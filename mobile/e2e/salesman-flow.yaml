@@ -266,6 +266,17 @@ appId: org.reactjs.native.example.VanSales
 # The customer rows merge name + outstanding into one accessibility label
 # (same reason as the home-screen cards), hence the wildcard.
 - tapOn: "Collect Payment"
+# Wait for the Collection screen (its header; Home has no "Collection"
+# text) and for the push animation to settle before tapping a customer.
+# Run 49615613884 tapped ".*Sharma General Store.*" 0.35 s after "Collect
+# Payment", while Home was still on screen: it hit Home's route card for
+# the same outlet, which opens Spot Billing, and the next step couldn't
+# find receipt-amount-input. Its "13-collection-screen" shot still
+# showed Home.
+- extendedWaitUntil:
+    visible: "Collection"
+    timeout: 30000
+- waitForAnimationToEnd
 - takeScreenshot: 13-collection-screen
 - tapOn: ".*Sharma General Store.*"
 - tapOn:
