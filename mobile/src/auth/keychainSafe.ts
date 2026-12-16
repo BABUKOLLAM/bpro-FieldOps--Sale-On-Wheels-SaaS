@@ -17,3 +17,47 @@ export async function safeKeychainCall<T>(
       : fallback;
   }
 }
+
+/**
+ * Thrown by withTimeout when a Keychain call hasn't settled in time.
+ *
+ * react-native-keychain (iOS) runs every native call on one serial queue,
+ * so a call that never returns blocks every Keychain call after it for the
+ * rest of the app session. Callers must NOT respond to this by trying
+ * another Keychain call — it would queue behind the stuck one — but by
+ * telling the user to restart the app.
+ */
+export class KeychainTimeoutError extends Error {
+  constructor(label: string, ms: number) {
+    super(`${label} did not finish within ${ms}ms`);
+    this.name = 'KeychainTimeoutError';
+  }
+}
+
+/**
+ * Rejects with KeychainTimeoutError if `promise` hasn't settled within `ms`.
+ * The native call is not cancelled (react-native-keychain can't) and may
+ * still complete later.
+ */
+export function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new KeychainTimeoutError(label, ms)),
+      ms
+    );
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}

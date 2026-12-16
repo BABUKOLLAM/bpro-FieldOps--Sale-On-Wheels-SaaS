@@ -7,7 +7,11 @@ import React, {
   useState,
 } from 'react';
 import * as Keychain from 'react-native-keychain';
-import { safeKeychainCall } from './keychainSafe';
+import {
+  KeychainTimeoutError,
+  safeKeychainCall,
+  withTimeout,
+} from './keychainSafe';
 
 /**
  * Device-level PIN lock — independent of, and layered on top of, server
@@ -25,6 +29,13 @@ const PIN_KEYCHAIN_SERVICE = 'vansales.devicepin';
 const PIN_PROTECTION_META_SERVICE = 'vansales.devicepin.meta';
 const PROTECTED = 'protected';
 const UNPROTECTED = 'unprotected';
+
+// The access-controlled write normally returns in well under a second (about
+// 35 ms in CI). It has been seen to never return when iOS's authentication
+// service (coreauthd) stops answering: the library's canEvaluatePolicy
+// check inside setGenericPassword waits forever, leaving the user stuck on
+// "Confirm your PIN". Give up after this long and say so instead.
+export const PROTECTED_WRITE_TIMEOUT_MS = 10_000;
 
 type PinContextValue = {
   isLoading: boolean;
@@ -101,11 +112,27 @@ export function PinProvider({ children }: { children: React.ReactNode }) {
   const setPin = useCallback(async (pin: string) => {
     let protectedWrite = true;
     try {
-      await Keychain.setGenericPassword('device-pin', pin, {
-        service: PIN_KEYCHAIN_SERVICE,
-        accessControl: Keychain.ACCESS_CONTROL.BIOMETRY_ANY_OR_DEVICE_PASSCODE,
-      });
+      await withTimeout(
+        Keychain.setGenericPassword('device-pin', pin, {
+          service: PIN_KEYCHAIN_SERVICE,
+          accessControl:
+            Keychain.ACCESS_CONTROL.BIOMETRY_ANY_OR_DEVICE_PASSCODE,
+        }),
+        PROTECTED_WRITE_TIMEOUT_MS,
+        'PinLock.setPin protected write'
+      );
     } catch (err) {
+      if (err instanceof KeychainTimeoutError) {
+        // No fallback here: the stuck call still holds react-native-keychain's
+        // serial queue, so the plain write below would hang behind it too.
+        // Leave the PIN unset and let PinGateScreen tell the user to
+        // restart the app. If the stuck write does complete later, the PIN
+        // the user just confirmed is stored with access control while the
+        // meta entry is unwritten: next launch finds the PIN, doesn't offer
+        // biometrics, and iOS may ask for the device passcode on unlock —
+        // stricter than intended, never weaker.
+        throw err;
+      }
       // The access-control write requires a device passcode or enrolled
       // biometry to be configured — neither is guaranteed (e.g. a fresh
       // simulator, or a real device the owner never set a passcode on).

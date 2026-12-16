@@ -61,6 +61,7 @@ export type Dictionary = {
     pinMismatch: string;
     incorrectPin: string;
     genericError: string;
+    storageNotResponding: string;
     useBiometricPrefix: string;
     deleteDigit: string;
   };
@@ -327,6 +328,8 @@ export const dictionaries: Record<Locale, Dictionary> = {
       pinMismatch: 'PINs did not match. Try again.',
       incorrectPin: 'Incorrect PIN.',
       genericError: 'Something went wrong. Try again.',
+      storageNotResponding:
+        "Your device's secure storage isn't responding, so the PIN wasn't saved. Close and reopen the app, then try again.",
       useBiometricPrefix: 'Use',
       deleteDigit: 'Delete last digit',
     },
@@ -602,6 +605,8 @@ export const dictionaries: Record<Locale, Dictionary> = {
       pinMismatch: 'പിൻ പൊരുത്തപ്പെട്ടില്ല. വീണ്ടും ശ്രമിക്കുക.',
       incorrectPin: 'തെറ്റായ പിൻ.',
       genericError: 'എന്തോ കുഴപ്പം സംഭവിച്ചു. വീണ്ടും ശ്രമിക്കുക.',
+      storageNotResponding:
+        'ഡിവൈസിന്റെ സുരക്ഷിത സ്റ്റോറേജ് പ്രതികരിക്കുന്നില്ല, അതിനാൽ പിൻ സേവ് ചെയ്തില്ല. ആപ്പ് അടച്ച് വീണ്ടും തുറന്ന ശേഷം വീണ്ടും ശ്രമിക്കുക.',
       useBiometricPrefix: 'ഉപയോഗിക്കുക',
       deleteDigit: 'അവസാന അക്കം മായ്ക്കുക',
     },
@@ -879,6 +884,8 @@ export const dictionaries: Record<Locale, Dictionary> = {
       pinMismatch: 'பின்கள் பொருந்தவில்லை. மீண்டும் முயற்சிக்கவும்.',
       incorrectPin: 'தவறான பின்.',
       genericError: 'ஏதோ தவறு நடந்தது. மீண்டும் முயற்சிக்கவும்.',
+      storageNotResponding:
+        'சாதனத்தின் பாதுகாப்பான சேமிப்பகம் பதிலளிக்கவில்லை, எனவே பின் சேமிக்கப்படவில்லை. செயலியை மூடி மீண்டும் திறந்து, மீண்டும் முயற்சிக்கவும்.',
       useBiometricPrefix: 'பயன்படுத்து',
       deleteDigit: 'கடைசி இலக்கத்தை நீக்கு',
     },
