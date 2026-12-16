@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { usePinLock } from '../../auth/PinLock';
+import { KeychainTimeoutError } from '../../auth/keychainSafe';
 import { useTranslation } from '../../i18n/LanguageContext';
 import { colors } from '../../theme/colors';
 import { Icon } from '../../components/IconChip';
@@ -64,8 +65,14 @@ export default function PinGateScreen() {
           setEntry('');
         }
       }
-    } catch {
-      setError(t.pinGate.genericError);
+    } catch (err) {
+      // A timed-out Keychain call blocks every later one until the app
+      // restarts (see keychainSafe), so "try again" alone wouldn't help.
+      setError(
+        err instanceof KeychainTimeoutError
+          ? t.pinGate.storageNotResponding
+          : t.pinGate.genericError
+      );
       resetPinSetup();
     }
   }
