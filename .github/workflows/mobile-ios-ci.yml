@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 100
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Xcode 16.4 matches the image's iOS 18.5/18.6 simulator runtimes
       # (16.0-16.2 have no simulator runtime on macos-15). React Native 0.74
@@ -46,7 +46,7 @@ jobs:
           done
           xcodebuild -version
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "20"
           cache: "npm"
@@ -112,10 +112,13 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
 
+      # VANSALES_E2E=1 makes Metro serve src/devOverlays.e2e.ts, which turns
+      # off LogBox's on-screen warnings: on 2026-12-14 a "Cannot connect to
+      # Metro" toast took the flow's Skip signature tap (see that file).
       - name: Start Metro bundler
         working-directory: mobile
         run: |
-          nohup npx react-native start --port 8081 > /tmp/metro.log 2>&1 &
+          VANSALES_E2E=1 nohup npx react-native start --port 8081 > /tmp/metro.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf http://localhost:8081/status && break
             sleep 2
@@ -145,7 +148,7 @@ jobs:
           xcrun simctl io "$SIM_UDID" screenshot artifacts/tier2-01-launch.png
 
       # ---------- Tier 3: real backend + automated salesman flow ----------
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: "pip"
@@ -229,7 +232,7 @@ jobs:
 
       - name: Upload screenshots + logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: mobile-ci-artifacts
           path: |
