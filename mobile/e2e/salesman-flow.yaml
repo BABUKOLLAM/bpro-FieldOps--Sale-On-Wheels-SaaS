@@ -46,6 +46,40 @@ appId: org.reactjs.native.example.VanSales
 - extendedWaitUntil:
     visible: "Password"
     timeout: 30000
+    optional: true
+# On the CI simulator the PIN save sometimes never finishes: iOS's
+# authentication daemon (coreauthd) stops answering the Keychain library's
+# "can this device authenticate?" check, so the app sits on "Confirm your
+# PIN" (runs 49387148576, 49808304889), or, with the save time limit, shows
+# "secure storage isn't responding … close and reopen the app" (run
+# 49809911286). The stuck call blocks every later Keychain call until the
+# app restarts. Do what that message tells a user to do, once: restart the
+# app (state kept; the PIN was never saved) and set the PIN again. If the
+# save hangs a second time, the wait after this block fails the flow.
+- runFlow:
+    when:
+      notVisible: "Password"
+    commands:
+      - takeScreenshot: 02b-pin-save-stuck-before-restart
+      - launchApp:
+          stopApp: true
+      - extendedWaitUntil:
+          visible: "Set a device PIN"
+          timeout: 90000
+      - tapOn: "1"
+      - tapOn: "2"
+      - tapOn: "3"
+      - tapOn: "4"
+      - extendedWaitUntil:
+          visible: "Confirm your PIN"
+          timeout: 10000
+      - tapOn: "1"
+      - tapOn: "2"
+      - tapOn: "3"
+      - tapOn: "4"
+- extendedWaitUntil:
+    visible: "Password"
+    timeout: 30000
 - takeScreenshot: 03-login-screen
 # Username is pre-filled with the demo agent (agent@demo.local) —
 # only the password needs entering. Tapping by placeholder *text* only

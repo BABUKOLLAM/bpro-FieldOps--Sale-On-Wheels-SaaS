@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 100
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Xcode 16.4 matches the image's iOS 18.5/18.6 simulator runtimes
       # (16.0-16.2 have no simulator runtime on macos-15). React Native 0.74
@@ -46,7 +46,7 @@ jobs:
           done
           xcodebuild -version
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "20"
           cache: "npm"
@@ -112,14 +112,33 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
 
+      # VANSALES_E2E=1 makes Metro serve src/devOverlays.e2e.ts, which turns
+      # off LogBox's on-screen warnings: on 2026-12-14 a "Cannot connect to
+      # Metro" toast took the flow's Skip signature tap (see that file).
       - name: Start Metro bundler
         working-directory: mobile
         run: |
-          nohup npx react-native start --port 8081 > /tmp/metro.log 2>&1 &
+          VANSALES_E2E=1 nohup npx react-native start --port 8081 > /tmp/metro.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf http://localhost:8081/status && break
             sleep 2
           done
+          # Build the dev bundle once, here, so every app launch below is
+          # served from Metro's cache. Otherwise the first launch pays for the
+          # cold build: in run 49808291215 the E2E flow's launch was still on
+          # "Bundling 49%..." when its 90 s wait for the PIN screen ran out,
+          # and the Metro log never reached "BUNDLE ./index.js". Same URL the
+          # RN 0.74 app requests, so the in-memory graph is reused too. If
+          # Metro can't build it in 15 min, fail here with that reason rather
+          # than later as a missing-screen assertion.
+          start=$(date +%s)
+          if ! curl -sf --max-time 900 -o /dev/null \
+            "http://localhost:8081/index.bundle?platform=ios&dev=true&lazy=true&minify=false&inlineSourceMap=false&modulesOnly=false&runModule=true&app=${APP_BUNDLE_ID}"; then
+            tail -40 /tmp/metro.log || true
+            echo "::error::Metro did not finish building the iOS dev bundle within 15 minutes"
+            exit 1
+          fi
+          echo "Metro dev bundle built in $(( $(date +%s) - start ))s"
 
       - name: Pre-grant location permission (avoids a blocking system prompt)
         run: xcrun simctl privacy "$SIM_UDID" grant location "$APP_BUNDLE_ID" || true
@@ -145,7 +164,7 @@ jobs:
           xcrun simctl io "$SIM_UDID" screenshot artifacts/tier2-01-launch.png
 
       # ---------- Tier 3: real backend + automated salesman flow ----------
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: "pip"
@@ -210,6 +229,12 @@ jobs:
 
       - name: Run salesman E2E flow
         working-directory: mobile
+        env:
+          # Maestro waits about 3 min for its XCTest driver by default. On the
+          # Intel runner that is not always enough: in run 49779993939 the
+          # driver started 30 s after Maestro had given up ("iOS driver not
+          # ready in time"). Value is in milliseconds.
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: "300000"
         run: |
           mkdir -p artifacts/maestro
           "$HOME/.maestro/bin/maestro" test e2e/salesman-flow.yaml \
@@ -229,7 +254,7 @@ jobs:
 
       - name: Upload screenshots + logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: mobile-ci-artifacts
           path: |
