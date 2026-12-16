@@ -123,6 +123,22 @@ jobs:
             curl -sf http://localhost:8081/status && break
             sleep 2
           done
+          # Build the dev bundle once, here, so every app launch below is
+          # served from Metro's cache. Otherwise the first launch pays for the
+          # cold build: in run 49808291215 the E2E flow's launch was still on
+          # "Bundling 49%..." when its 90 s wait for the PIN screen ran out,
+          # and the Metro log never reached "BUNDLE ./index.js". Same URL the
+          # RN 0.74 app requests, so the in-memory graph is reused too. If
+          # Metro can't build it in 15 min, fail here with that reason rather
+          # than later as a missing-screen assertion.
+          start=$(date +%s)
+          if ! curl -sf --max-time 900 -o /dev/null \
+            "http://localhost:8081/index.bundle?platform=ios&dev=true&lazy=true&minify=false&inlineSourceMap=false&modulesOnly=false&runModule=true&app=${APP_BUNDLE_ID}"; then
+            tail -40 /tmp/metro.log || true
+            echo "::error::Metro did not finish building the iOS dev bundle within 15 minutes"
+            exit 1
+          fi
+          echo "Metro dev bundle built in $(( $(date +%s) - start ))s"
 
       - name: Pre-grant location permission (avoids a blocking system prompt)
         run: xcrun simctl privacy "$SIM_UDID" grant location "$APP_BUNDLE_ID" || true
