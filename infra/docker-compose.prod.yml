@@ -70,6 +70,12 @@ services:
       redis:
         condition: service_healthy
     command: gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 60
+    # Joined to the egress network (plus default) so outbound SMTP / push /
+    # payment APIs resolve and connect — the default network is internal:true
+    # and has no route to the internet. See the `egress` network below.
+    networks:
+      default: {}
+      egress: {}
     # Probes /healthz/ (DB + Redis round-trip, see apps/core/views.py) —
     # python-based because the slim image ships no curl/wget. start_period
     # covers the migrate+collectstatic phase of the command above.
@@ -100,6 +106,10 @@ services:
       redis:
         condition: service_healthy
     command: celery -A config worker -l info
+    # Celery sends the account/email notifications — needs egress too.
+    networks:
+      default: {}
+      egress: {}
 
   celery-beat:
     build:
@@ -119,6 +129,9 @@ services:
       redis:
         condition: service_healthy
     command: celery -A config beat -l info
+    networks:
+      default: {}
+      egress: {}
 
   admin-web:
     image: "${IMAGE_REGISTRY:-}vansales-admin-web:${IMAGE_TAG:-latest}"
@@ -183,6 +196,17 @@ volumes:
   certbot-www:
 
 networks:
+  # Internal network for DB/Redis/backend traffic. internal:true keeps
+  # Postgres and Redis unreachable from the internet — they live ONLY here.
   default:
     name: ${COMPOSE_NETWORK_NAME:-fieldops-prod-network}
     internal: true
+  # Outbound-only bridge for the services that must reach external APIs
+  # (Hostinger SMTP, push, payments). Compose creates it automatically on
+  # `up`, so email works on every deploy without any manual host setup —
+  # this is what permanently prevents the "outbound email silently broken"
+  # regression. It publishes no ports, so nothing new is reachable from
+  # outside the host; it only provides NAT egress.
+  egress:
+    name: ${COMPOSE_EGRESS_NETWORK_NAME:-fieldops-egress}
+    driver: bridge
